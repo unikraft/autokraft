@@ -6,6 +6,9 @@ from typing import Optional, Tuple
 import yaml
 from base import Loggable
 from load_llm import LLMLoader
+from run_config_validation import clean_llm_output, parse_run_config, validate_run_config
+
+MAX_ATTEMPTS = 2
 
 
 class RunConfigGenerationError(Exception):
@@ -55,10 +58,13 @@ class TestAppConfig(Loggable):
         if target_path.exists():
             try:
                 with open(target_path, "r", encoding="utf-8") as f:
-                    is_mapping = isinstance(yaml.safe_load(f), dict)
+                    data = yaml.safe_load(f)
             except (yaml.YAMLError, UnicodeDecodeError):
-                is_mapping = False
-            if is_mapping:
+                data = None
+            if isinstance(data, dict):
+                errors = validate_run_config(data)
+                if errors:
+                    self.logger.warning("%s has problems: %s", target_path, "; ".join(errors))
                 self.logger.info(
                     f"RunConfig.yaml already exists at {target_path}, skipping generation."
                 )
@@ -183,8 +189,8 @@ class TestAppConfig(Loggable):
             Generated RunConfig.yaml content as string
 
         Raises:
-            RunConfigGenerationError: If the LLM is unavailable, the call fails or the answer
-                is empty
+            RunConfigGenerationError: If the LLM is unavailable, the call fails or no valid
+                RunConfig is produced in MAX_ATTEMPTS attempts
         """
         try:
             # Initialize LLM
@@ -197,22 +203,44 @@ class TestAppConfig(Loggable):
             model = llm_loader.get_model()
 
             # Create prompt for RunConfig generation
-            prompt = self._create_run_config_prompt(readme_content, relative_path)
-
-            # Generate RunConfig using LLM
-            response = model.invoke(prompt)
-
-            content = str(response.content)
+            base_prompt = self._create_run_config_prompt(readme_content, relative_path)
         except Exception as e:
             raise RunConfigGenerationError(
                 f"Could not generate RunConfig with {provider}/{model_name}: {e}"
             ) from e
 
-        if not content.strip():
-            raise RunConfigGenerationError(
-                f"Could not generate RunConfig with {provider}/{model_name}: empty answer"
-            )
-        return content
+        prompt = base_prompt
+        errors: list = []
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                response = model.invoke(prompt)
+                content = str(response.content)
+            except Exception as e:
+                raise RunConfigGenerationError(
+                    f"Could not generate RunConfig with {provider}/{model_name}: {e}"
+                ) from e
+
+            content = clean_llm_output(content)
+            errors = parse_run_config(content)[1] if content else ["answer is empty"]
+            if not errors:
+                return content
+            if attempt < MAX_ATTEMPTS:
+                self.logger.warning(
+                    "Generated RunConfig is invalid (attempt %d of %d): %s",
+                    attempt,
+                    MAX_ATTEMPTS,
+                    "; ".join(errors),
+                )
+                prompt = (
+                    base_prompt
+                    + "\n\nYour previous answer was rejected because:\n"
+                    + "\n".join(f"- {error}" for error in errors)
+                    + "\n\nReturn only the corrected YAML.\n"
+                )
+
+        raise RunConfigGenerationError(
+            f"Generated RunConfig is invalid after {MAX_ATTEMPTS} attempts: " + "; ".join(errors)
+        )
 
     def _create_run_config_prompt(self, readme_content: str, relative_path: Path) -> str:
         """
@@ -253,6 +281,7 @@ Given the contents of an application’s `README.md` (inserted below), **generat
 * **Define** post‑run validation steps to confirm success
 
 Do **not** include any commentary—only output the YAML.
+Quote every ExpectedOutput item as a string, for example "200" or "yes".
 
 ```markdown
 {readme_content}

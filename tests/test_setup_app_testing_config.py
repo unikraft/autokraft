@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "utils")
 import load_llm  # noqa: E402
 import setup_app_testing_config as sac  # noqa: E402
 
-RUN_CONFIG = "RunMetadata:\n  Memory: 256\nTestingType: no-command\n"
+RUN_CONFIG = "RunMetadata:\n  Memory: 256\nTestingType: no-command\nExpectedOutput: [Hello]\n"
+BAD_CONFIG = RUN_CONFIG.replace("256", "0")
 LEFTOVER = "LLM generation failed. Please check the README content and try again."
 
 
@@ -21,6 +22,7 @@ class FakeLLMLoader:
 
     answers = []
     calls = 0
+    prompts = []
 
     def __init__(self):
         self.model_provider = "fakeprov"
@@ -31,6 +33,7 @@ class FakeLLMLoader:
 
     def invoke(self, prompt):
         type(self).calls += 1
+        type(self).prompts.append(prompt)
         answer = type(self).answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -50,6 +53,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     FakeLLMLoader.answers = []
     FakeLLMLoader.calls = 0
+    FakeLLMLoader.prompts = []
     monkeypatch.setattr(sac, "LLMLoader", FakeLLMLoader)
     target = tmp_path / "test-app-config" / "catalog" / "library" / "app" / "1.0"
     return app, target
@@ -63,7 +67,7 @@ def test_llm_error_raises(env):
 
 def test_empty_answer_raises(env):
     for answer in ("", "  \n\t"):
-        FakeLLMLoader.answers = [answer]
+        FakeLLMLoader.answers = [answer, answer]
         with pytest.raises(sac.RunConfigGenerationError):
             sac.TestAppConfig().setup_config(str(env[0]))
     assert not env[1].exists()
@@ -169,3 +173,73 @@ def test_failed_regeneration_keeps_leftover(env):
     FakeLLMLoader.answers = [RuntimeError("boom")]
     assert sac.cli([str(app)]) == 1
     assert leftover.read_text() == LEFTOVER
+
+
+def test_fenced_valid_answer_saved_clean(env):
+    FakeLLMLoader.answers = [f"```yaml\n{RUN_CONFIG}```"]
+    assert sac.cli([str(env[0])]) == 0
+    assert (env[1] / "RunConfig.yaml").read_text() == RUN_CONFIG
+    assert FakeLLMLoader.calls == 1
+
+
+def test_invalid_then_valid_is_saved(env, caplog):
+    FakeLLMLoader.answers = [BAD_CONFIG, RUN_CONFIG]
+    with caplog.at_level(logging.INFO):
+        assert sac.cli([str(env[0])]) == 0
+    assert (env[1] / "RunConfig.yaml").read_text() == RUN_CONFIG
+    assert FakeLLMLoader.calls == 2
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_empty_then_valid_is_saved(env):
+    FakeLLMLoader.answers = ["", RUN_CONFIG]
+    assert sac.cli([str(env[0])]) == 0
+    assert (env[1] / "RunConfig.yaml").read_text() == RUN_CONFIG
+    assert FakeLLMLoader.calls == 2
+
+
+def test_second_prompt_has_errors(env):
+    FakeLLMLoader.answers = [BAD_CONFIG, RUN_CONFIG]
+    assert sac.cli([str(env[0])]) == 0
+    first, second = FakeLLMLoader.prompts[0], FakeLLMLoader.prompts[1]
+    assert "RunMetadata.Memory" not in first
+    assert second.startswith(first) and "RunMetadata.Memory" in second
+
+
+def test_invalid_twice_exits_1_writes_nothing(env, caplog):
+    app, target = env
+    FakeLLMLoader.answers = [BAD_CONFIG, RUN_CONFIG.replace("256", "-1")]
+    with caplog.at_level(logging.INFO):
+        assert sac.cli([str(app)]) == 1
+    assert FakeLLMLoader.calls == 2
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "RunMetadata.Memory must be an integer > 0, got -1" in str(
+        errors[0].getMessage()
+    )
+    assert not target.exists()
+    assert not target.parents[3].exists()
+
+
+def test_llm_error_not_retried(env):
+    FakeLLMLoader.answers = [RuntimeError("boom"), RUN_CONFIG]
+    assert sac.cli([str(env[0])]) == 1
+    assert FakeLLMLoader.calls == 1
+
+
+def test_existing_invalid_mapping_kept_with_warning(env, caplog):
+    app, target = env
+    target.mkdir(parents=True)
+    existing = target / "RunConfig.yaml"
+    existing.write_text("Memory: 1024\n")
+    with caplog.at_level(logging.INFO):
+        assert sac.cli([str(app)]) == 0
+    assert FakeLLMLoader.calls == 0
+    assert existing.read_text() == "Memory: 1024\n"
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(str(existing) in w and "RunMetadata" in w for w in warnings)
+
+
+def test_prompt_asks_for_quoted_output(env):
+    FakeLLMLoader.answers = [RUN_CONFIG]
+    assert sac.cli([str(env[0])]) == 0
+    assert "Quote every ExpectedOutput item as a string" in FakeLLMLoader.prompts[0]
