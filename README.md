@@ -203,6 +203,83 @@ The framework supports the following optional arguments:
   > Target numbers use 1-based indexing (first target is 1, not 0).
   > If no target numbers are specified, all available targets will be tested.
 
+## LLM Configuration
+
+autokraft generates a missing `RunConfig.yaml` from the README of the application with an LLM.
+The generated file is saved under `test-app-config/`, in the same place as the existing ones.
+
+### API Key and Settings
+
+Copy the example file and add your key:
+
+```console
+cp .env.example .env
+```
+
+`.env` is ignored by git.
+The file defines three variables:
+
+- `GROQ_API_KEY`:
+  API key of the Groq provider.
+  Generation stops with an error if it is missing.
+- `AUTOKRAFT_LLM_PROVIDER`:
+  LLM provider.
+  Default: `groq`.
+- `AUTOKRAFT_LLM_MODEL`:
+  Model name.
+  Default: `openai/gpt-oss-120b`.
+
+A value is taken from the first of these that is set:
+
+1. an argument passed explicitly in code;
+2. a variable exported in the shell;
+3. `.env`;
+4. the default.
+
+An empty or blank value counts as not set.
+
+### When Generation Fails
+
+If the LLM is not available, the API call fails or the answer is not a valid `RunConfig.yaml`, `python src/main.py` exits with status 1 and does not write any file.
+When the answer is invalid, autokraft asks once more and adds the validation errors to the prompt.
+An error returned by the API is not retried.
+
+An existing `RunConfig.yaml` that is a YAML mapping is not generated or written again, so no LLM call or key is needed for it.
+
+### Checking a RunConfig
+
+To check files without calling the LLM:
+
+```console
+python src/utils/run_config_validation.py test-app-config/catalog/library/helloworld/RunConfig.yaml
+```
+
+The command prints the problems of each file and exits with status 1 if any file is invalid.
+
+### Running the Tests
+
+The tests need no network access and no API key:
+
+```console
+pip install -r requirements.txt
+python -m pytest -q
+```
+
+The tests were run with Python 3.12 and 3.13. On Python 3.14 the pinned requirements do not install.
+
+### Generating RunConfig Files Locally
+
+Run these steps from the repository root, with the virtual environment from "Initial Setup" active (`source .venv/bin/activate`).
+
+1. Generate the file without running any test:
+
+   ```console
+   python src/main.py /absolute/path/to/app/dir -g
+   ```
+
+2. Check the new `RunConfig.yaml` in `test-app-config/` with the validator from "Checking a RunConfig".
+3. Commit only the new files in `test-app-config/`. Leave out `Makefile.uk` and the other files the run creates in the repository root.
+
 ## 🤝 Contributing
 
 We welcome contributions from the community!
