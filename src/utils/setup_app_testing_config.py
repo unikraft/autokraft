@@ -1,9 +1,17 @@
+import logging
 import os
 from pathlib import Path
 from typing import Optional, Tuple
 
+import yaml
 from base import Loggable
 from load_llm import LLMLoader
+
+
+class RunConfigGenerationError(Exception):
+    """
+    Raised when the LLM could not produce a RunConfig.
+    """
 
 
 class TestAppConfig(Loggable):
@@ -26,13 +34,13 @@ class TestAppConfig(Loggable):
 
     def check_directory_exists(self, directory_path: Path) -> bool:
         """
-        Check if the given directory exists.
+        Check if a usable RunConfig.yaml already exists for the given directory.
 
         Args:
             directory_path: Path to the directory to check
 
         Returns:
-            bool: True if directory exists, False otherwise
+            bool: True if RunConfig.yaml exists and is a YAML mapping, False otherwise
         """
         catalog_type, relative_path = self._extract_catalog_info(directory_path)
 
@@ -45,10 +53,17 @@ class TestAppConfig(Loggable):
         target_path = Path(self.base_test_dir) / catalog_type / relative_path / filename
 
         if target_path.exists():
-            self.logger.info(
-                f"RunConfig.yaml already exists at {target_path}, skipping generation."
-            )
-            return True
+            try:
+                with open(target_path, "r", encoding="utf-8") as f:
+                    is_mapping = isinstance(yaml.safe_load(f), dict)
+            except (yaml.YAMLError, UnicodeDecodeError):
+                is_mapping = False
+            if is_mapping:
+                self.logger.info(
+                    f"RunConfig.yaml already exists at {target_path}, skipping generation."
+                )
+                return True
+            self.logger.warning("%s is not a YAML mapping, regenerating it", target_path)
 
         return False
 
@@ -78,12 +93,12 @@ class TestAppConfig(Loggable):
         if readme_content is None:
             raise FileNotFoundError(f"No README file found in source directory: {source_directory}")
 
-        # Only if README is successfully loaded, create the directory structure
+        # Generate RunConfig.yaml using LLM; nothing is created if this fails
+        run_config_content = self._generate_run_config(readme_content, relative_path)
+
+        # Only after a successful generation, create the directory structure
         target_path = Path(self.base_test_dir) / catalog_type / relative_path
         self._create_directory_structure_only(target_path)
-
-        # Generate RunConfig.yaml using LLM
-        run_config_content = self._generate_run_config(readme_content, relative_path)
 
         # Save RunConfig.yaml to target directory
         run_config_path = target_path / "RunConfig.yaml"
@@ -166,10 +181,19 @@ class TestAppConfig(Loggable):
 
         Returns:
             Generated RunConfig.yaml content as string
+
+        Raises:
+            RunConfigGenerationError: If the LLM is unavailable, the call fails or the answer
+                is empty
         """
         try:
             # Initialize LLM
             llm_loader = LLMLoader()
+        except Exception as e:
+            raise RunConfigGenerationError(str(e)) from e
+
+        provider, model_name = llm_loader.model_provider, llm_loader.model_name
+        try:
             model = llm_loader.get_model()
 
             # Create prompt for RunConfig generation
@@ -178,11 +202,17 @@ class TestAppConfig(Loggable):
             # Generate RunConfig using LLM
             response = model.invoke(prompt)
 
-            return str(response.content)
-
+            content = str(response.content)
         except Exception as e:
-            self.logger.warning(f"Warning: Could not generate RunConfig using LLM: {e}")
-            return "LLM generation failed. Please check the README content and try again."
+            raise RunConfigGenerationError(
+                f"Could not generate RunConfig with {provider}/{model_name}: {e}"
+            ) from e
+
+        if not content.strip():
+            raise RunConfigGenerationError(
+                f"Could not generate RunConfig with {provider}/{model_name}: empty answer"
+            )
+        return content
 
     def _create_run_config_prompt(self, readme_content: str, relative_path: Path) -> str:
         """
@@ -297,35 +327,39 @@ Do **not** include any commentary—only output the raw YAML.
             config_path: Path where to save the configuration file
             content: Configuration content to save
         """
-        try:
-            with open(config_path, "w", encoding="utf-8") as f:
-                f.write(content)
-            self.logger.info(f"Configuration file saved at: {config_path}")
-        except Exception as e:
-            self.logger.warning(f"Warning: Could not save configuration file {config_path}: {e}")
+        with open(config_path, "w", encoding="utf-8") as f:
+            f.write(content.rstrip("\n") + "\n")
+        self.logger.info(f"Configuration file saved at: {config_path}")
 
 
 def main(directory_path: str) -> dict:
     """
     Main function to process a catalog directory path using TestAppConfig class.
     """
+    test_config = TestAppConfig()
+    if test_config.check_directory_exists(Path(directory_path)):
+        return {}
+    return test_config.setup_config(directory_path)
+
+
+def cli(argv: list) -> int:
+    """
+    Run main() for the command line arguments and return the exit code.
+    """
+    if len(argv) != 1:
+        print("Usage: python setup_app_testing_config.py <directory_path>")
+        return 1
+
     try:
-        test_config = TestAppConfig()
-        if test_config.check_directory_exists(Path(directory_path)):
-            return {}
-        test_app_config = test_config.setup_config(directory_path)
-        return test_app_config
-    except Exception as e:
-        print(f"Error processing directory: {e}")
-        raise
+        main(argv[0])
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logging.getLogger("test_framework").error(str(e))
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
     import sys
 
-    if len(sys.argv) != 2:
-        print("Usage: python setup_app_testing_config.py <directory_path>")
-        sys.exit(1)
-
-    directory_path = sys.argv[1]
-    main(directory_path)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
+    sys.exit(cli(sys.argv[1:]))
