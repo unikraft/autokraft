@@ -28,7 +28,7 @@ class TesterConfig(Loggable):
                     self.config.update(yaml.safe_load(stream))
                 self.variants = self._generate_variants()
                 self.target_configs = []
-            
+
         except IOError:
             self.logger.error(f"Error: Unable to open configuration file '{variants_file}'")
 
@@ -256,12 +256,9 @@ class TesterConfig(Loggable):
 
                     for vmm in vmm_list:
                         target_config = {
-                        "build": _config["build"].copy(),
-                        "base": _config["base"],
-                        "run": {
-                            "vmm": vmm,
-                            "runs": []
-                            }
+                            "build": _config["build"].copy(),
+                            "base": _config["base"],
+                            "run": {"vmm": vmm, "runs": []},
                         }
 
                         for r in v["runs"]:
