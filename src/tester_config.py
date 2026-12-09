@@ -235,37 +235,32 @@ class TesterConfig(Loggable):
                 comp_list = self._generate_compilers(plat, arch, sys_compilers)
                 if not comp_list:
                     continue
+
                 # Currently, Kraft can only build using GCC.
                 # So, irrespective of the available compilers, generate only
                 # one Kraft build target.
+
                 if b == "kraft":
                     comp_list = [{"type": "gcc", "path": "default"}]
+
+                runs = [
+                    r
+                    for r in v["runs"]
+                    for rt in run_tools
+                    if rt == r["run_tool"] and (r["hypervisor"] == "none" or arch == sys_arch)
+                ]
+
                 for comp in comp_list:
-                    _config = {}
-                    _config["build"] = v["build"].copy()
-                    _config["base"] = self.config["source"]["base"]
-
-                    _config["build"]["compiler"] = comp
-
-                    if not vmm_list:
-                        _config["run"] = {}
-                        _config["run"]["vmm"] = None
-                        _config["run"]["runs"] = []
-                        self.target_configs.append(_config)
-                        continue
-
-                    for vmm in vmm_list:
-                        _config["run"] = {}
-                        _config["run"]["vmm"] = vmm
-                        _config["run"]["runs"] = []
-                        for r in v["runs"]:
-                            for rt in run_tools:
-                                if rt == r["run_tool"]:
-                                    if r["hypervisor"] == "none" or (
-                                        r["hypervisor"] != "none" and arch == sys_arch
-                                    ):
-                                        _config["run"]["runs"].append(r)
-                        self.target_configs.append(_config)
+                    for vmm in vmm_list or [None]:
+                        target_config = {
+                            "build": {**v["build"], "compiler": comp},
+                            "base": self.config["source"]["base"],
+                            "run": {
+                                "vmm": vmm,
+                                "runs": list(runs) if vmm is not None else [],
+                            },
+                        }
+                        self.target_configs.append(target_config)
 
     def get_target_configs(self):
         """Retrieve target configurations."""
