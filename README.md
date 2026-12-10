@@ -227,12 +227,93 @@ To force a rebuild, pass `--rebuild-runtime` or delete the kernel files from `ru
 
 ### Running the Unit Tests
 
-The unit tests need only the Python standard library.
-Run them from the repository root:
+The unit tests need no network access and no API key.
+Run them from the repository root, after installing the requirements:
 
 ```console
-python -m unittest discover -s tests -v
+pip install -r requirements.txt
+python -m pytest -q
 ```
+
+`pytest` also runs the tests written with `unittest`.
+The tests were run with Python 3.12 and 3.13.
+On Python 3.14 the pinned requirements do not install.
+
+## LLM Configuration
+
+autokraft generates a missing `RunConfig.yaml` from the README of the application with an LLM.
+The generated file is saved under `test-app-config/`, in the same place as the existing ones.
+
+### API Key and Settings
+
+Copy the example file and add your key:
+
+```console
+cp .env.example .env
+```
+
+`.env` is ignored by git.
+The file defines three variables:
+
+- `GROQ_API_KEY`:
+  API key of the Groq provider.
+  Generation stops with an error if it is missing.
+- `AUTOKRAFT_LLM_PROVIDER`:
+  LLM provider.
+  Default: `groq`.
+  Only `groq` is installed by `requirements.txt` (`langchain-groq`).
+  Another provider needs its LangChain package (for example `langchain-openai`) and its API key.
+  Set `AUTOKRAFT_LLM_MODEL` to a model of that provider too.
+  Otherwise the Groq default model name is sent to it.
+- `AUTOKRAFT_LLM_MODEL`:
+  Model name.
+  Default: `openai/gpt-oss-120b`.
+
+A value is taken from the first of these that is set:
+
+1. an argument passed explicitly in code;
+2. a variable exported in the shell;
+3. `.env`;
+4. the default.
+
+An empty or blank value counts as not set.
+
+### When Generation Fails
+
+If the LLM is not available, the API call fails or the answer is not a valid `RunConfig.yaml`, `python src/main.py` exits with status 1 and does not write any file.
+When the answer is invalid, autokraft asks once more and adds the validation errors to the prompt.
+autokraft does not retry an error returned by the API.
+The Groq client retries some errors itself (for example HTTP 429 and 500) before it reports them.
+
+An existing `RunConfig.yaml` that is a YAML mapping is not generated or written again, so no LLM call or key is needed for it.
+
+### Checking a RunConfig
+
+To check files without calling the LLM:
+
+```console
+python src/utils/run_config_validation.py test-app-config/catalog/library/helloworld/RunConfig.yaml
+```
+
+The command prints the problems of each file and exits with status 1 if any file is invalid.
+
+### Generating RunConfig Files Locally
+
+RunConfig files are generated locally and committed.
+CI does not generate them.
+Without a committed file and without a key, the run stops with an error that says to generate the file locally with `-g` and commit it.
+The message starts with `No RunConfig.yaml for <app> in test-app-config/; generate it locally with -g and commit it.`
+
+Run these steps from the repository root, with the virtual environment from "Initial Setup" active (`source .venv/bin/activate`).
+
+1. Generate the file without running any test:
+
+   ```console
+   python src/main.py /absolute/path/to/app/dir -g
+   ```
+
+2. Check the new `RunConfig.yaml` in `test-app-config/` with the validator from "Checking a RunConfig".
+3. Commit only the new files in `test-app-config/`. Leave out `Makefile.uk` and the other files the run creates in the repository root.
 
 ## 🤝 Contributing
 
