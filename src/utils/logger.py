@@ -21,6 +21,9 @@ def setup_logger(name, log_file="logs/run.log", level=logging.INFO):
     console_handler.setFormatter(formatter)
 
     logger = logging.getLogger(name)
+    # The root logger has its own console handler (see build_setup.py), so a record that
+    # propagates to it is printed twice.
+    logger.propagate = False
 
     if not logger.handlers:
         logger.setLevel(level)
