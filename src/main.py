@@ -336,6 +336,7 @@ def main():
 
         # Run tests for selected or all targets
         tests_run = 0
+        failed_tests = 0
         for test_no, target_config in enumerate(targets):
             # Skip if specific targets selected and this isn't one of them
             if selected_targets is not None and test_no not in selected_targets:
@@ -346,8 +347,17 @@ def main():
             runner = TestRunner(target_config, app_dir, session)
             runner.run_test()
             tests_run += 1
+            if runner.build_failed or runner.failed_runs > 0:
+                failed_tests += 1
+
+        if failed_tests > 0:
+            logger.error(
+                f"Completed {tests_run} test(s), {failed_tests} target(s) had failed runs."
+            )
+            return 1
 
         logger.info(f"Completed {tests_run} test(s) successfully.")
+        return 0
 
     except Exception as e:
         logger.error(f"An error occurred: {e}")

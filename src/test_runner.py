@@ -50,6 +50,8 @@ class TestRunner(Loggable):
 
         self.session_dir = session.session_dir
         self.session_reports_dir = session.session_reports_dir
+        self.failed_runs = 0
+        self.build_failed = False
 
         return None
 
@@ -313,15 +315,20 @@ class TestRunner(Loggable):
 
         return return_code, run_log
 
-    def _test_no_commands_run(self) -> tuple[int, str]:
+    def _test_no_commands_run(self, process_exit_code: int | None = None) -> tuple[int, str]:
         """
         Test the no commands run for the target setup.
         """
         self.logger.info(f"Testing no commands run for target: {self.target.id}")
 
-        # No commands to run, just return success
         with open(self.run_log_path, "r") as run_log_file:
             run_log = run_log_file.read()
+
+        if process_exit_code is not None and process_exit_code != 0:
+            self.logger.error(
+                f"[✗] Target {self.target.id} exited early with code {process_exit_code}"
+            )
+            return process_exit_code, run_log
 
         return 0, run_log
 
@@ -468,7 +475,9 @@ class TestRunner(Loggable):
         This method will execute the build and run configurations for the target.
         """
         self.logger.info(f"Running tests for target: {self.target.id}")
-        
+        self.failed_runs = 0
+        self.build_failed = False
+
         build_return_code, build_success = 0, True
         if self.target.build_config.is_example and self.target.config['build']['build_tool'] == 'make':
             pass
@@ -515,16 +524,20 @@ class TestRunner(Loggable):
                         f"[✓] Target {self.target.id} with PID: {running_process.pid} has been terminated"
                     )
                 else:
-                    # Kill the running process
-                    running_process.terminate()
-                    self.logger.info(
-                        f"[✓] Target {self.target.id} with PID: {running_process.pid} has been terminated"
-                    )
+                    # Check whether the guest exited on its own before terminating it
+                    early_exit_code = running_process.poll()
+                    if early_exit_code is None:
+                        running_process.terminate()
+                        self.logger.info(
+                            f"[✓] Target {self.target.id} with PID: {running_process.pid} has been terminated"
+                        )
                     # Test for no commands
-                    run_return_code, run_log = self._test_no_commands_run()
+                    run_return_code, run_log = self._test_no_commands_run(early_exit_code)
 
                 # Now I need to validate the test
                 output_matched = self._validate_run(run_log)
+                if run_return_code != 0 or not output_matched:
+                    self.failed_runs += 1
 
                 # Update the run log file
                 self._write_log_file(run_config.dir, "complete_run.log", run_log, mode="w")
@@ -538,6 +551,7 @@ class TestRunner(Loggable):
                     self.logger.info(f"[✓] Terminated buildkitd process after kraft-based run {idx + 1} for target: {self.target.id}")
 
         else:
+            self.build_failed = True
             self.logger.info(f"[✗] Build failed for target: {self.target.id}")
 
         return
