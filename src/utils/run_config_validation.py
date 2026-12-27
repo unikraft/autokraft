@@ -74,17 +74,17 @@ def _validate_run_metadata(meta: Any) -> list[str]:
     if "Networking" in meta and not isinstance(networking, bool):
         errors.append(f"RunMetadata.Networking must be a boolean, got {networking!r}")
 
-    has_exposed, has_public = "ExposedPort" in meta, "PublicPort" in meta
-    if has_exposed != has_public:
+    if "ExposedPort" not in meta or "PublicPort" not in meta:
         errors.append(
-            "RunMetadata.ExposedPort and RunMetadata.PublicPort must be both present or both absent"
+            "RunMetadata.ExposedPort and RunMetadata.PublicPort are required; "
+            "use 0 when Networking is false"
         )
     for name in ("ExposedPort", "PublicPort"):
         if name in meta:
             errors.append(_check_int(meta[name], f"RunMetadata.{name}", 0, 65535))
 
     public = meta.get("PublicPort")
-    if networking is True and (public is None or (type(public) is int and public < 1)):
+    if networking is True and type(public) is int and public < 1:
         errors.append(f"RunMetadata.PublicPort must be > 0 when Networking is true, got {public!r}")
     return [e for e in errors if e]
 

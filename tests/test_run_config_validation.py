@@ -67,6 +67,23 @@ def test_only_one_port():
     assert any("ExposedPort" in e and "PublicPort" in e for e in errors)
 
 
+@pytest.mark.parametrize("networking", [False, True, None])
+def test_ports_required(networking):
+    data = make(ExposedPort=None, PublicPort=None, Networking=networking)
+    errors = rcv.validate_run_config(data)
+    assert any("ExposedPort" in e and "PublicPort" in e and "required" in e for e in errors)
+
+
+def test_missing_ports_reported_once():
+    errors = rcv.validate_run_config(make(ExposedPort=None, PublicPort=None))
+    assert len(errors) == 1
+
+
+def test_zero_ports_without_networking():
+    data = make(ExposedPort=0, PublicPort=0, Networking=False)
+    assert rcv.validate_run_config(data) == []
+
+
 def test_negative_port():
     errors = rcv.validate_run_config(make(ExposedPort=-1))
     assert any("RunMetadata.ExposedPort" in e for e in errors)
@@ -191,7 +208,8 @@ def test_clean_plain_yaml_unchanged():
 
 def test_clean_keeps_closing_bracket():
     text = (
-        'Intro\nRunMetadata:\n  Memory: 256\nTestingType: no-command\nExpectedOutput: [\n  "a",\n]'
+        "Intro\nRunMetadata:\n  Memory: 256\n  ExposedPort: 0\n  PublicPort: 0\n"
+        'TestingType: no-command\nExpectedOutput: [\n  "a",\n]'
     )
     cleaned = rcv.clean_llm_output(text)
     assert cleaned.endswith("]")
@@ -199,7 +217,10 @@ def test_clean_keeps_closing_bracket():
 
 
 def test_clean_keeps_trailing_comment():
-    text = "RunMetadata:\n  Memory: 256\nTestingType: no-command\nExpectedOutput: [a]\n# done"
+    text = (
+        "RunMetadata:\n  Memory: 256\n  ExposedPort: 0\n  PublicPort: 0\n"
+        "TestingType: no-command\nExpectedOutput: [a]\n# done"
+    )
     cleaned = rcv.clean_llm_output(text)
     assert cleaned.endswith("# done")
     assert rcv.parse_run_config(cleaned)[1] == []
@@ -233,7 +254,8 @@ def test_clean_two_fenced_blocks():
 
 def test_clean_fence_inside_block_scalar():
     text = (
-        "RunMetadata:\n  Memory: 256\nTestingType: no-command\n"
+        "RunMetadata:\n  Memory: 256\n  ExposedPort: 0\n  PublicPort: 0\n"
+        "TestingType: no-command\n"
         "ExpectedOutput:\n  - |\n    a\n    ```\n    b\n"
     )
     cleaned = rcv.clean_llm_output(text)

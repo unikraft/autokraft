@@ -296,6 +296,7 @@ python src/utils/run_config_validation.py test-app-config/catalog/library/hellow
 ```
 
 The command prints the problems of each file and exits with status 1 if any file is invalid.
+Both `ExposedPort` and `PublicPort` are required; use `0` when `Networking` is `false`.
 
 ### Generating RunConfig Files Locally
 

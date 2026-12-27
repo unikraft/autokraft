@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "utils")
 import load_llm  # noqa: E402
 import setup_app_testing_config as sac  # noqa: E402
 
-RUN_CONFIG = "RunMetadata:\n  Memory: 256\nTestingType: no-command\nExpectedOutput: [Hello]\n"
+RUN_CONFIG = (
+    "RunMetadata:\n  Memory: 256\n  ExposedPort: 0\n  PublicPort: 0\n"
+    "TestingType: no-command\nExpectedOutput: [Hello]\n"
+)
 BAD_CONFIG = RUN_CONFIG.replace("256", "0")
 LEFTOVER = "LLM generation failed. Please check the README content and try again."
 
