@@ -284,6 +284,8 @@ If the LLM is not available, the API call fails or the answer is not a valid `Ru
 When the answer is invalid, autokraft asks once more and adds the validation errors to the prompt.
 autokraft does not retry an error returned by the API.
 The Groq client retries some errors itself (for example HTTP 429 and 500) before it reports them.
+An `M` or `Mi` suffix in the `Memory` value of the answer is removed before the file is saved.
+A hand-written file must contain the plain number.
 
 An existing `RunConfig.yaml` that is a YAML mapping is not generated or written again, so no LLM call or key is needed for it.
 

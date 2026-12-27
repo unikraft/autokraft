@@ -195,6 +195,13 @@ def test_fenced_valid_answer_saved_clean(env):
     assert FakeLLMLoader.calls == 1
 
 
+def test_memory_unit_is_saved_as_integer(env):
+    FakeLLMLoader.answers = [RUN_CONFIG.replace("256", "256M")]
+    assert sac.cli([str(env[0])]) == 0
+    assert (env[1] / "RunConfig.yaml").read_text() == RUN_CONFIG
+    assert FakeLLMLoader.calls == 1
+
+
 def test_invalid_then_valid_is_saved(env, caplog):
     FakeLLMLoader.answers = [BAD_CONFIG, RUN_CONFIG]
     with caplog.at_level(logging.INFO):

@@ -330,6 +330,26 @@ def test_single_leading_bom_is_valid():
     assert rcv.parse_run_config("\ufeff" + VALID_TEXT) == (VALID, [])
 
 
+@pytest.mark.parametrize("memory", ["256M", "256Mi", '"256M"', "'256Mi'"])
+def test_clean_memory_unit(memory):
+    text = VALID_TEXT.replace("Memory: 256", f"Memory: {memory}")
+    assert rcv.parse_run_config(rcv.clean_llm_output(text)) == (VALID, [])
+
+
+@pytest.mark.parametrize("memory", ["1G", "256MB", "0.5M", "0256M"])
+def test_clean_memory_other_unit(memory):
+    cleaned = rcv.clean_llm_output(VALID_TEXT.replace("Memory: 256", f"Memory: {memory}"))
+    assert f"Memory: {memory}\n" in cleaned
+    errors = rcv.parse_run_config(cleaned)[1]
+    assert any("RunMetadata.Memory" in e for e in errors)
+
+
+def test_clean_memory_unit_keeps_comment():
+    cleaned = rcv.clean_llm_output(VALID_TEXT.replace("Memory: 256", "Memory: 256M  # MB"))
+    assert "Memory: 256  # MB\n" in cleaned
+    assert rcv.parse_run_config(cleaned) == (VALID, [])
+
+
 @pytest.fixture
 def files(tmp_path):
     good = tmp_path / "good.yaml"

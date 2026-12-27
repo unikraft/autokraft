@@ -22,6 +22,9 @@ TOP_LEVEL_KEYS = (
 )
 _FENCE_RE = re.compile(r"```[^\n`]*\n(.*?)(?:```|\Z)", re.DOTALL)
 _KEY_LINE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*\s*:(\s|$)")
+_MEMORY_UNIT_RE = re.compile(
+    r"""^([ \t]*Memory[ \t]*:[ \t]*)(["']?)([1-9]\d*)Mi?\2(?=[ \t\r]*$|[ \t]+#)""", re.MULTILINE
+)
 # Well above the largest committed value, and it catches sizes written in KB.
 MAX_MEMORY_MB = 32768
 
@@ -171,6 +174,8 @@ def clean_llm_output(text: str) -> str:
     Remove think blocks, code fences and prose around the YAML of an LLM answer.
     """
     text = text.replace("\ufeff", "")
+    # The run scripts add the unit to Memory themselves.
+    text = _MEMORY_UNIT_RE.sub(r"\1\3", text)
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
     text = re.sub(r"<think>.*\Z", "", text, flags=re.DOTALL)
 
