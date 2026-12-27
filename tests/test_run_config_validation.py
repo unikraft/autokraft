@@ -264,6 +264,72 @@ def test_clean_fence_inside_block_scalar():
     assert errors == [] and data["ExpectedOutput"] == ["a\n```\nb"]
 
 
+@pytest.mark.parametrize("item", ["", "  "])
+def test_empty_command(item):
+    errors = rcv.validate_run_config(top(ListOfCommands=[item]))
+    assert any("ListOfCommands" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (VALID_TEXT + "TestingType: curl\n", ["duplicate key", "TestingType"]),
+        (
+            VALID_TEXT.replace("  Memory: 256\n", "  Memory: 256\n  Memory: 512\n"),
+            ["duplicate key", "Memory", "line 8"],
+        ),
+        (
+            "RunMetadata: {Memory: 256, Memory: 512, ExposedPort: 0, PublicPort: 0}\n"
+            "TestingType: no-command\nExpectedOutput: [a]\n",
+            ["duplicate key", "Memory"],
+        ),
+    ],
+    ids=["top-level", "block", "flow"],
+)
+def test_duplicate_key(text, expected):
+    data, errors = rcv.parse_run_config(text)
+    assert data is None
+    assert len(errors) == 1 and all(part in errors[0] for part in expected)
+
+
+def test_merge_key_override_is_not_duplicate():
+    text = VALID_TEXT + "Base: &base {a: 1}\nExtra: {<<: *base, a: 2}\n"
+    assert rcv.parse_run_config(text)[1] == []
+
+
+def test_memory_limit():
+    assert rcv.validate_run_config(make(Memory=32768)) == []
+    for memory in (32769, 100000000):
+        errors = rcv.validate_run_config(make(Memory=memory))
+        assert any("RunMetadata.Memory" in e and "32768" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\ufeff\ufeff" + VALID_TEXT,
+        "\n\ufeff" + VALID_TEXT,
+        f"```yaml\n\ufeff{VALID_TEXT}```\n",
+    ],
+    ids=["two-at-start", "after-newline", "after-fence"],
+)
+def test_clean_removes_bom(text):
+    cleaned = rcv.clean_llm_output(text)
+    assert "\ufeff" not in cleaned
+    assert rcv.parse_run_config(cleaned) == (VALID, [])
+
+
+@pytest.mark.parametrize("prefix", ["\ufeff\ufeff", "\n\ufeff"], ids=["two", "after-newline"])
+def test_bom_in_file_is_reported(prefix):
+    errors = rcv.parse_run_config(prefix + VALID_TEXT)[1]
+    assert len(errors) == 1 and "BOM" in errors[0]
+    assert "RunMetadata is missing" not in errors[0]
+
+
+def test_single_leading_bom_is_valid():
+    assert rcv.parse_run_config("\ufeff" + VALID_TEXT) == (VALID, [])
+
+
 @pytest.fixture
 def files(tmp_path):
     good = tmp_path / "good.yaml"

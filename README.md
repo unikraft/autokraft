@@ -297,6 +297,8 @@ python src/utils/run_config_validation.py test-app-config/catalog/library/hellow
 
 The command prints the problems of each file and exits with status 1 if any file is invalid.
 Both `ExposedPort` and `PublicPort` are required; use `0` when `Networking` is `false`.
+`Memory` is a whole number of MB from 1 to 32768.
+Duplicate keys, empty commands and a byte order mark before a top-level key are reported.
 
 ### Generating RunConfig Files Locally
 

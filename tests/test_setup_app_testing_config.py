@@ -226,9 +226,9 @@ def test_invalid_twice_exits_1_writes_nothing(env, caplog):
         assert sac.cli([str(app)]) == 1
     assert FakeLLMLoader.calls == 2
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert len(errors) == 1 and "RunMetadata.Memory must be an integer > 0, got -1" in str(
-        errors[0].getMessage()
-    )
+    assert len(errors) == 1
+    expected = "RunMetadata.Memory must be an integer between 1 and 32768, got -1"
+    assert expected in errors[0].getMessage()
     assert "generate it locally" not in errors[0].getMessage()
     assert not target.exists()
     assert not target.parents[3].exists()

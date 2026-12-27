@@ -22,6 +22,26 @@ TOP_LEVEL_KEYS = (
 )
 _FENCE_RE = re.compile(r"```[^\n`]*\n(.*?)(?:```|\Z)", re.DOTALL)
 _KEY_LINE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*\s*:(\s|$)")
+# Well above the largest committed value, and it catches sizes written in KB.
+MAX_MEMORY_MB = 32768
+
+
+# safe_load silently keeps the last of two equal keys.
+class _UniqueKeyLoader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
+    def compose_mapping_node(self, anchor):
+        node = super().compose_mapping_node(anchor)
+        seen = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if (key.tag, key.value) in seen:
+                    raise yaml.composer.ComposerError(
+                        None,
+                        None,
+                        f"duplicate key {key.value!r} on line {key.start_mark.line + 1}",
+                        key.start_mark,
+                    )
+                seen.add((key.tag, key.value))
+        return node
 
 
 def _check_int(value: Any, path: str, minimum: int, maximum: Optional[int] = None) -> Optional[str]:
@@ -37,11 +57,15 @@ def _check_int(value: Any, path: str, minimum: int, maximum: Optional[int] = Non
 
 def _check_str_list(value: Any, path: str) -> Optional[str]:
     """
-    Return an error message unless value is a non-empty list of strings.
+    Return an error message unless value is a non-empty list of non-empty strings.
     """
-    if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, str) and item.strip() for item in value)
+    ):
         return None
-    return f"{path} must be a non-empty list of strings, got {value!r}"
+    return f"{path} must be a non-empty list of non-empty strings, got {value!r}"
 
 
 def _check_expected_output(value: Any) -> Optional[str]:
@@ -68,7 +92,7 @@ def _validate_run_metadata(meta: Any) -> list[str]:
 
     errors: list[Optional[str]] = []
     memory = meta.get("Memory")
-    errors.append(_check_int(memory, "RunMetadata.Memory", 1))
+    errors.append(_check_int(memory, "RunMetadata.Memory", 1, MAX_MEMORY_MB))
 
     networking = meta.get("Networking")
     if "Networking" in meta and not isinstance(networking, bool):
@@ -93,6 +117,13 @@ def validate_run_config(data: dict) -> list[str]:
     """
     Return the list of rule violations of a parsed RunConfig (empty when valid).
     """
+    for key in data:
+        if isinstance(key, str) and key.startswith("\ufeff"):
+            return [
+                f"top-level key {key!r} starts with a byte order mark (BOM); "
+                "save the file as UTF-8 without BOM"
+            ]
+
     errors: list[Optional[str]] = []
     if "RunMetadata" not in data:
         errors.append("RunMetadata is missing")
@@ -119,7 +150,7 @@ def parse_run_config(text: str) -> tuple[Optional[dict], list[str]]:
     Parse RunConfig text (without cleaning it) and validate it.
     """
     try:
-        data = yaml.safe_load(text)
+        data = yaml.load(text, Loader=_UniqueKeyLoader)
     except yaml.YAMLError as e:
         first_line = (str(e).strip().splitlines() or [""])[0]
         return None, [f"cannot parse YAML: {first_line}"]
@@ -139,6 +170,7 @@ def clean_llm_output(text: str) -> str:
     """
     Remove think blocks, code fences and prose around the YAML of an LLM answer.
     """
+    text = text.replace("\ufeff", "")
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
     text = re.sub(r"<think>.*\Z", "", text, flags=re.DOTALL)
 
